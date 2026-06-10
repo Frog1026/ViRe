@@ -1,0 +1,63 @@
+# Python cache and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+.env
+.env.*
+
+# IDE/editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs and experiment outputs
+logs/
+exp/
+lightning_logs/
+runs/
+wandb/
+tensorboard/
+*.log
+
+# Model checkpoints and generated features
+*.ckpt
+*.pth
+*.pt
+*.onnx
+*.safetensors
+*.bin
+*.npz
+*.npy
+
+# Large/local datasets and pretrained backbones
+data/
+vision_backbone/
+datasets/
+checkpoints/
+outputs/
+results/
+
+# Generated media
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+
+# Keep tracked source placeholders if needed
+!src/recon_vae/test.jpg
+!src/recon_sdxl/test.jpg
+!pytorch_ssim/placeholder.txt

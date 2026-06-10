@@ -1,0 +1,33 @@
+# Core deep-learning stack.
+# For a CUDA-specific PyTorch build, install torch/torchvision/torchaudio from
+# https://pytorch.org/get-started/locally/ before or instead of these entries.
+torch
+torchvision
+torchaudio
+
+# Training and configuration
+pytorch-lightning
+tensorboard
+omegaconf
+PyYAML
+tqdm
+
+# Vision/language backbones and generative models
+open_clip_torch
+transformers
+diffusers
+accelerate
+safetensors
+
+# Scientific computing and image processing
+numpy
+scipy
+pandas
+matplotlib
+Pillow
+opencv-python
+scikit-image
+
+# Model building blocks
+einops
+reformer-pytorch
