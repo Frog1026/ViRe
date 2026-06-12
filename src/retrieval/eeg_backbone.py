@@ -79,7 +79,6 @@ class Ours(nn.Module):
                     nn.init.constant_(m.bias, 0)
 
 
-# LLaMA使用的RMSNorm实现
 class LLaMARMSNorm(nn.Module):
     def __init__(self, dim: int, eps: float = 1e-6):
         super().__init__()

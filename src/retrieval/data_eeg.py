@@ -81,9 +81,9 @@ def load_eeg_data(config, exp_setting='intra-subject'):
         train_dataset = EEGDataset(config, mode='train')
         print('init train_dataset success')
         test_loader = DataLoader(test_dataset, batch_size=config['data']['test_batch_size'], shuffle=False,
-                                 drop_last=False, num_workers=25, pin_memory=True)
+                                 drop_last=False, num_workers=0, pin_memory=False)
         train_loader = DataLoader(train_dataset, batch_size=config['data']['train_batch_size'], shuffle=True,
-                                  drop_last=False, num_workers=63, pin_memory=True)
+                                  drop_last=False, num_workers=0, pin_memory=False)
         return train_loader, test_loader, test_loader
 
     elif exp_setting == 'inter-subject':
@@ -111,7 +111,7 @@ def load_eeg_data(config, exp_setting='intra-subject'):
 class EEGDataset(Dataset):
     def __init__(self, config, mode):
         self.config = config
-        self.data_dir = '../../data/EEG_ViRe'
+        self.data_dir = './data/EEG_ViRe_1202_cov_norm'
         self.subjects = config['data']['subjects']
         print(f'subjects:{self.subjects}')
         self.mode = mode
@@ -138,7 +138,7 @@ class EEGDataset(Dataset):
         self.trial_subject = self.loaded_data[0]['eeg'].shape[0]
         self.trial_all_subjects = self.trial_subject * len(self.subjects)
 
-        data_dir = os.path.join(self.data_dir, 'Image_feature',
+        data_dir = os.path.join('./data', 'Image_feature',
                                 f"{config['data']['blur_type']['target'].rsplit('.', 1)[-1]}")
         os.makedirs(data_dir, exist_ok=True)
 
@@ -189,7 +189,7 @@ class EEGDataset(Dataset):
             if self.model_type == 'vae':
                 from diffusers.models.autoencoders import AutoencoderKL
                 from diffusers.image_processor import VaeImageProcessor
-                self.vlmodel = AutoencoderKL.from_pretrained('../../vision_backbone/vae', torch_dtype=torch.bfloat16).to(device).eval()
+                self.vlmodel = AutoencoderKL.from_pretrained('./vision_backbone/vae', torch_dtype=torch.bfloat16).to(device).eval()
                 vae_scale_factor = 2 ** (len(self.vlmodel.config.block_out_channels) - 1)
                 self.image_processor = VaeImageProcessor(
                     vae_scale_factor=vae_scale_factor, vae_latent_channels=self.vlmodel.config.latent_channels
@@ -198,7 +198,7 @@ class EEGDataset(Dataset):
             else:
                 self.vlmodel, _, _ = open_clip.create_model_and_transforms(
                     model_name=self.model_type,
-                    pretrained=f'../../vision_backbone/{self.model_type}/open_clip_model.safetensors',
+                    pretrained=f'./vision_backbone/{self.model_type}/open_clip_model.safetensors',
                     device=device,
                     require_pretrained=True
                 )
@@ -280,7 +280,7 @@ class EEGDataset(Dataset):
             if self.model_type == 'vae':
                 ele = [self.image_processor.preprocess(
                     blur_transform(
-                        Image.open(os.path.join('../../data/images_set', img)).convert("RGB").resize((224, 224))).resize(
+                        Image.open(os.path.join('./data/images_set', img)).convert("RGB").resize((224, 224))).resize(
                         (32, 32)))
                     for
                     img in batch_images
@@ -291,7 +291,7 @@ class EEGDataset(Dataset):
                 batch_image_features = latent_dist.sample().flatten(1, -1)
             else:
                 ele = [self.process_transform(
-                    blur_transform(Image.open(os.path.join('../../data/images_set', img)).convert("RGB").resize((224, 224)))) for
+                    blur_transform(Image.open(os.path.join('./data/images_set', img)).convert("RGB").resize((224, 224)))) for
                     img in batch_images]
                 image_inputs = torch.stack(ele).to(device)
                 batch_image_features = self.vlmodel.encode_image(image_inputs)

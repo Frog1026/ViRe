@@ -1,4 +1,10 @@
 import argparse, os
+import sys
+
+current_dir = os.path.dirname(os.path.abspath(__file__))
+root_dir = os.path.abspath(os.path.join(current_dir, '../..'))
+sys.path.insert(0, root_dir)
+
 from omegaconf import OmegaConf
 from pytorch_lightning import seed_everything, Trainer
 from pytorch_lightning.callbacks import ModelCheckpoint
@@ -18,7 +24,6 @@ import torch.nn.functional as F
 ##import user lib
 from data_eeg import load_eeg_data
 from utils import update_config, instantiate_from_config, get_device, ClipLoss, mixco_data, marginal_cosine_similarity_loss
-import time
 import matplotlib.pyplot as plt
 
 device = get_device('auto')
@@ -324,14 +329,10 @@ def main(config, yaml):
         json.dump(test_results, f, indent=4)
 
 
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from itertools import product
-
-
 def run_experiment(args):
     eeg_backbone, vision_backbone, seed, sub, start_time, end_time, alpha = args
 
-    yaml = "../../configs/baseline_ubp.yaml"
+    yaml = "./configs/baseline_ubp.yaml"
     config = OmegaConf.load(yaml)
     config['eeg_backbone'] = eeg_backbone
     config['vision_backbone'] = vision_backbone[0]
@@ -346,80 +347,15 @@ def run_experiment(args):
     return (eeg_backbone, vision_backbone, seed, sub, "SUCCESS", result)
 
 
-def run_experiment_with_retry(params, max_retries=30):
-    """带重试的实验运行函数"""
-    for attempt in range(max_retries):
-        try:
-            result = run_experiment(params)
-            status = result[4]
-            if status == "SUCCESS":
-                return result
-            else:
-                print(result[-1])
-                print(f"⚠️ 任务失败，{300}秒后重试 (尝试 {attempt + 1}/{max_retries})")
-        except Exception as e:
-            print(f"⚠️ 进程异常，{300}秒后重试 (尝试 {attempt + 1}/{max_retries}): {e}")
-
-        if attempt < max_retries - 1:  # 不是最后一次尝试
-            time.sleep(300)  # 等待5分钟
-
-    # 所有重试都失败
-    return ("", "", "", "", "FAILED", "All retries failed")
-
-
 if __name__ == "__main__":
-    smoke_test = False
+    params = (
+        'Ours',
+        ('ViT-H-14', 1024),
+        0,
+        0,
+        25,
+        250,
+        0.05,
+    )
+    run_experiment(params)
 
-    eeg_backbones = ['Ours']
-    vision_backbones = [('ViT-H-14', 1024)]
-    seeds = range(10)
-    subs = [0, 1]
-    start_time = [25]
-    end_time = [250]
-    alpha = [0.05]
-    param_combinations = list(product(eeg_backbones, vision_backbones, seeds, subs, start_time, end_time, alpha))
-
-    print(f"总共 {len(param_combinations)} 个实验")
-
-    if smoke_test:
-        for params in param_combinations:
-            run_experiment(params)
-            break
-
-    else:
-        with ProcessPoolExecutor(max_workers=3) as executor:
-            future_to_params = {
-                executor.submit(run_experiment_with_retry, params): params
-                for params in param_combinations
-            }
-
-            completed = 0
-            errors = 0
-
-            for future in as_completed(future_to_params):
-                params = future_to_params[future]
-                eeg_backbone, vision_backbone, seed, sub, start_t, end_t, _ = params
-
-                try:
-                    result = future.result()
-                    status = result[4]
-
-                    if status == "SUCCESS":
-                        print(
-                            f"✅ 完成: EEG={eeg_backbone}, Vision={vision_backbone[0]}, Seed={seed}, Sub={sub + 1:02d}, Time=[{start_t}-{end_t}]")
-                        completed += 1
-                    else:
-                        print(
-                            f"❌ 最终失败: EEG={eeg_backbone}, Vision={vision_backbone[0]}, Seed={seed}, Sub={sub + 1:02d}, Time=[{start_t}-{end_t}]")
-                        print(f"   错误信息: {result[5]}")
-                        errors += 1
-
-                except Exception as e:
-                    print(f"❌ 未知错误: {e}")
-                    errors += 1
-
-                # 进度显示
-                if (completed + errors) % 10 == 0:
-                    print(f"进度: {completed + errors}/{len(param_combinations)}")
-
-        print(f"实验完成! 成功: {completed}, 失败: {errors}")
