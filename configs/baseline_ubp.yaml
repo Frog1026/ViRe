@@ -1,14 +1,15 @@
-timesteps: [250,600]
+timesteps: [25,250]
 blur_kernel_size: 51
 system_g: 3
 c: 10
 
 exp_setting: 'intra-subject'
-eeg_backbone: 'EEGProjectLayerv2'
-vision_backbone: 'ViT-bigG-14'
-info: ''
+eeg_backbone: 'Ours'
+vision_backbone: 'ViT-H-14'
+info: '-ubp0.05-[25,250]'
 name: "${exp_setting}_${eeg_backbone}_${vision_backbone}"
 seed: 0
+alpha: 0.05
 
 
 models:
@@ -16,11 +17,11 @@ models:
     target: "eeg_backbone.${eeg_backbone}"
     params:
         c_num: 17
-        z_dim: 1280
+        z_dim: 1024
         timesteps: ${timesteps}
 
 data:
-  subjects: ['sub-10']
+  subjects: ['sub-01']
   selected_ch: ['P7', 'P5', 'P3', 'P1','Pz', 'P2', 'P4', 'P6', 'P8', 'PO7', 'PO3', 'POz', 'PO4', 'PO8','O1', 'Oz', 'O2']
 #  selected_ch: ['FT9', 'FT7', 'FT8', 'FT10', 'T7', 'T8', 'TP9', 'TP7', 'TP8', 'TP10', 'P7', 'P5', 'P3', 'P1','Pz', 'P2', 'P4', 'P6', 'P8', 'PO7', 'PO3', 'POz', 'PO4', 'PO8','O1', 'Oz', 'O2']
 #  selected_ch: ['FT7', 'FT8', 'FT10', 'T7', 'T8', 'TP9', 'TP7', 'TP8', 'TP10', 'P7', 'P5', 'P3', 'P1', 'P2', 'P4', 'P6', 'P8', 'PO7', 'PO3', 'POz', 'PO8', 'Oz', 'O2']

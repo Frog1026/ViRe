@@ -329,33 +329,54 @@ def main(config, yaml):
         json.dump(test_results, f, indent=4)
 
 
-def run_experiment(args):
-    eeg_backbone, vision_backbone, seed, sub, start_time, end_time, alpha = args
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--config', default='./configs/baseline_ubp.yaml')
+    parser.add_argument('--eeg-backbone')
+    parser.add_argument('--vision-backbone')
+    parser.add_argument('--z-dim', type=int)
+    parser.add_argument('--subject', help='Subject id, e.g. sub-01')
+    parser.add_argument('--sub', type=int, help='Zero-based subject index, e.g. 0 -> sub-01')
+    parser.add_argument('--seed', type=int)
+    parser.add_argument('--start-time', type=int)
+    parser.add_argument('--end-time', type=int)
+    parser.add_argument('--info')
+    return parser.parse_args()
 
-    yaml = "./configs/baseline_ubp.yaml"
-    config = OmegaConf.load(yaml)
-    config['eeg_backbone'] = eeg_backbone
-    config['vision_backbone'] = vision_backbone[0]
-    config['models']['brain']['params']['z_dim'] = vision_backbone[1]
-    config['data']['subjects'] = [f'sub-{(sub + 1):02d}']
-    config['seed'] = seed
-    config['alpha'] = alpha
+
+def apply_arg_overrides(config, args):
+    if args.eeg_backbone is not None:
+        config['eeg_backbone'] = args.eeg_backbone
+    if args.vision_backbone is not None:
+        config['vision_backbone'] = args.vision_backbone
+    if args.z_dim is not None:
+        config['models']['brain']['params']['z_dim'] = args.z_dim
+    if args.subject is not None:
+        config['data']['subjects'] = [args.subject]
+    if args.sub is not None:
+        config['data']['subjects'] = [f'sub-{(args.sub + 1):02d}']
+    if args.seed is not None:
+        config['seed'] = args.seed
+
+    start_time = args.start_time if args.start_time is not None else config['timesteps'][0]
+    end_time = args.end_time if args.end_time is not None else config['timesteps'][1]
     config['timesteps'] = [start_time, end_time]
-    config['info'] = f'-ubp{alpha}-[{start_time},{end_time}]-dropout0.3-heinit-OP-SiLU'
 
+    if args.info is not None:
+        config['info'] = args.info
+    elif any(value is not None for value in (args.start_time, args.end_time)):
+        config['info'] = f"-ubp{config['alpha']}-[{start_time},{end_time}]"
+    return config
+
+
+def run_experiment(args):
+    yaml = args.config
+    config = OmegaConf.load(yaml)
+    config = apply_arg_overrides(config, args)
     result = main(config, yaml)
-    return (eeg_backbone, vision_backbone, seed, sub, "SUCCESS", result)
+    return ("SUCCESS", result)
 
 
 if __name__ == "__main__":
-    params = (
-        'Ours',
-        ('ViT-H-14', 1024),
-        0,
-        0,
-        25,
-        250,
-        0.05,
-    )
-    run_experiment(params)
+    run_experiment(parse_args())
 
