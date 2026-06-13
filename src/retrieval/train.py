@@ -274,7 +274,26 @@ class PLModel(pl.LightningModule):
         optimizer = globals()[self.config['train']['optimizer']](self.parameters(), lr=self.config['train']['lr'],
                                                                  weight_decay=1e-4)
 
-        return [optimizer]
+        scheduler_name = self.config['train'].get('scheduler', 'none')
+        if scheduler_name == 'none':
+            return [optimizer]
+        if scheduler_name == 'cosine':
+            scheduler = lr_scheduler.CosineAnnealingLR(
+                optimizer,
+                T_max=self.config['train']['epoch'],
+                eta_min=self.config['train'].get('min_lr', 0)
+            )
+        else:
+            raise ValueError(f"Unknown scheduler: {scheduler_name}")
+
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {
+                "scheduler": scheduler,
+                "interval": "epoch",
+                "frequency": 1,
+            }
+        }
 
 
 def main(config, yaml):

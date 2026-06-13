@@ -48,5 +48,7 @@ train:
   epoch: 50
   optimizer: AdamW
   lr: 1e-4
+  scheduler: cosine
+  min_lr: 1e-6
 
 save_dir: 'exp'

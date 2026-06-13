@@ -1,30 +1,40 @@
-# ViRe
+# ViRe Retrieval
 
-ViRe is a PyTorch project for EEG-based visual representation learning and image reconstruction. The repository contains three main experiment pipelines:
+ViRe is a PyTorch Lightning project for EEG-to-image feature retrieval. The currently documented pipelines are:
 
-- `src/retrieval`: EEG-to-image feature retrieval.
-- `src/recon_vae`: EEG-to-VAE-latent image reconstruction.
-- `src/recon_sdxl`: EEG-to-SDXL/IP-Adapter image reconstruction.
+- `src/retrieval`: standard EEG-to-image feature retrieval.
+- `src/retrieval_GX`: GX retrieval variant with an additional fusion/head configuration.
 
-The code uses PyTorch Lightning for training, OpenCLIP or VAE features as visual targets, and configuration files in `configs/` to control subjects, channels, time windows, backbones, and optimization settings.
+Image reconstruction pipelines are still being cleaned up and will be documented later. See [README_zh.md](README_zh.md) for the Chinese version.
 
-## Project Structure
+## Project Layout
 
 ```text
 ViRe/
-  configs/                 # YAML experiment configs and result aggregation scripts
-  models/                  # Shared EEG/backbone modules
-  pytorch_ssim/            # Local SSIM module
+  configs/
+    baseline_ubp.yaml       # Default retrieval config
+    baseline_ubp_GX.yaml    # Default GX retrieval config
+  data/
+    EEG_ViRe_1202_cov_norm/ # Expected EEG tensors
+    Image_feature/          # Cached visual features
+    images_set/             # Images used to build feature cache
+  models/                   # Shared model modules used by backbones
   src/
-    retrieval/             # Retrieval training pipeline
-    recon_vae/             # VAE-latent reconstruction pipeline
-    recon_sdxl/            # SDXL reconstruction pipeline
-    recon_MF_sdxl/         # Multi-feature SDXL-related modules
+    retrieval/
+      train.py
+      data_eeg.py
+      eeg_backbone.py
+      utils.py
+    retrieval_GX/
+      train.py
+      data_eeg.py
+      eeg_backbone.py
+      utils.py
 ```
 
 ## Environment
 
-Python 3.8+ is recommended. Create an environment and install dependencies:
+Create a Python environment and install dependencies:
 
 ```bash
 conda create -n vire python=3.10
@@ -32,114 +42,182 @@ conda activate vire
 pip install -r requirements.txt
 ```
 
-For GPU training, install the PyTorch build that matches your CUDA version first, then install the remaining dependencies:
+Install the PyTorch build that matches your CUDA version if the default install is not suitable for your GPU.
 
-```bash
-# Example only; choose the correct CUDA wheel from the PyTorch website.
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-pip install -r requirements.txt
-```
+## Required Files
 
-## Required External Files
-
-The scripts expect datasets and pretrained vision backbones outside this repository. With the current relative paths, place them beside `ViRe`:
+Both retrieval pipelines expect data and pretrained vision weights under the repository root:
 
 ```text
-DeepLearning/
-  ViRe/
+ViRe/
   data/
-    EEG_ViRe/
+    EEG_ViRe_1202_cov_norm/
       sub-01/
         train.pt
         test.pt
       ...
-      Image_feature/
+    Image_feature/
+    images_set/
   vision_backbone/
-    ViT-bigG-14/
-      open_clip_model.safetensors
     ViT-H-14/
       open_clip_model.safetensors
-    vae/
-    SDXL/
-      sdxl-vae-fp16-fix/
-      stable-diffusion-xl-base-1.0/
-      IP-Adapter/
 ```
 
-If your data or checkpoint locations differ, update `self.data_dir` in the corresponding `data_eeg.py` file and the pretrained paths in `src/recon_sdxl/_SDXL.py` or `src/recon_vae/VAE.py`.
+If your paths differ, update `self.data_dir` in the relevant `data_eeg.py` file and the vision backbone path used when image features are generated.
 
-## Configs
+## Standard Retrieval
 
-Main configs are stored in `configs/`:
+Default config: `configs/baseline_ubp.yaml`
 
-- `baseline.yaml`: retrieval baseline.
-- `baseline_ubp.yaml`: uncertainty-aware retrieval with foveated blur.
-- `baseline_ubp_vae.yaml`: VAE reconstruction.
-- `baseline_ubp_sdxl.yaml`: SDXL reconstruction.
+Current defaults:
 
-Common fields:
+```yaml
+eeg_backbone: Ours
+vision_backbone: ViT-H-14
+seed: 0
+alpha: 0.05
+timesteps: [25, 250]
+data:
+  subjects: [sub-01]
+models:
+  brain:
+    params:
+      z_dim: 1024
+train:
+  scheduler: cosine
+  min_lr: 1e-6
+```
 
-- `data.subjects`: subject IDs such as `sub-01`.
-- `data.selected_ch`: EEG channels. Set to `None` in code/config to use all channels where supported.
-- `timesteps`: EEG time window.
-- `vision_backbone`: visual target backbone, for example `ViT-bigG-14`.
-- `models.brain.params.z_dim`: target feature dimension. Keep it consistent with the chosen visual backbone.
-- `train.epoch`, `train.lr`, `train.optimizer`: training schedule.
-- `save_dir`: TensorBoard logs, checkpoints, and `test_results.json` output directory.
-
-## Run Experiments
-
-The training files contain relative paths such as `../../configs/...`, so run each script from its own source directory.
-
-### Retrieval
+Run from the repository root:
 
 ```bash
-cd src/retrieval
-python train.py
+python src/retrieval/train.py
 ```
 
-Default batch experiments are defined near the bottom of `src/retrieval/train.py`. To run a different subject, seed, time window, or backbone, edit the lists in the `if __name__ == "__main__":` block or adjust `configs/baseline_ubp.yaml`.
-
-### VAE Reconstruction
+Override common parameters:
 
 ```bash
-cd src/recon_vae
-python train.py
+python src/retrieval/train.py --eeg-backbone OursResidualBranchV2 --seed 1 --subject sub-02
 ```
-
-This pipeline predicts VAE latent features and decodes them through the local pretrained VAE under `../../vision_backbone/vae`.
-
-### SDXL Reconstruction
 
 ```bash
-cd src/recon_sdxl
-python train_THINGs_remake.py
+python src/retrieval/train.py --start-time 25 --end-time 250 --alpha 0.05
 ```
 
-This pipeline uses SDXL and IP-Adapter weights under `../../vision_backbone/SDXL`. It requires a CUDA-capable GPU with enough memory for SDXL inference.
+Supported overrides:
+
+```text
+--config
+--eeg-backbone
+--vision-backbone
+--z-dim
+--subject
+--sub
+--seed
+--alpha
+--start-time
+--end-time
+--info
+```
+
+## GX Retrieval
+
+Default config: `configs/baseline_ubp_GX.yaml`
+
+Current defaults:
+
+```yaml
+eeg_backbone: Ours_GX
+vision_backbone: ViT-H-14
+seed: 0
+timesteps: [0, 300]
+data:
+  subjects: [sub-01]
+models:
+  brain:
+    params:
+      z_dim: 1024
+      nhead: [1024, 1, 0, 0]
+train:
+  scheduler: cosine
+  min_lr: 1e-6
+```
+
+Run from the repository root:
+
+```bash
+python src/retrieval_GX/train.py
+```
+
+Override common parameters:
+
+```bash
+python src/retrieval_GX/train.py --seed 1 --subject sub-02 --nhead 1024 1 0 0
+```
+
+```bash
+python src/retrieval_GX/train.py --start-time 0 --end-time 300 --save-dir exp_gx
+```
+
+Supported overrides:
+
+```text
+--config
+--eeg-backbone
+--vision-backbone
+--z-dim
+--subject
+--sub
+--seed
+--start-time
+--end-time
+--nhead N0 N1 N2 N3
+--info
+--save-dir
+```
+
+## Multiple Seeds
+
+PowerShell example for seeds `0` through `5`:
+
+```powershell
+foreach ($seed in 0,1,2,3,4,5) {
+    & E:\DeepLearning\miniconda3\envs\brain\python.exe src/retrieval/train.py --seed $seed --info "-ubp0.05-[25,250]-seed$seed"
+}
+```
+
+GX example:
+
+```powershell
+foreach ($seed in 0,1,2,3,4,5) {
+    & E:\DeepLearning\miniconda3\envs\brain\python.exe src/retrieval_GX/train.py --seed $seed --info "-ubp-gx-seed$seed"
+}
+```
 
 ## Outputs
 
-Training writes logs and checkpoints under `save_dir`, which defaults to `exp/`:
+Training writes logs, checkpoints, copied configs, and test metrics under `save_dir`, which defaults to `exp/`:
 
 ```text
 exp/
   <experiment_name>/
     <subject>/seed<seed>/
       checkpoints/
-      events.out.tfevents...
+      baseline_ubp.yaml
+      hparams.yaml
       test_results.json
+      events.out.tfevents...
 ```
 
-Launch TensorBoard from the repository root or the relevant source directory:
+Launch TensorBoard from the repository root:
 
 ```bash
 tensorboard --logdir exp
 ```
 
-## Notes
+## Local Notes
 
-- The code currently assumes CUDA training through `Trainer(..., accelerator='cuda')`.
-- Several scripts generate and cache image/text features in `../../data/EEG_ViRe/Image_feature/`.
-- `train.py` files resume from `ckpt_path='last'` by default. Remove or change that value in the script if you want to start a fresh run without an existing checkpoint.
-- Some comments in source files appear with mojibake encoding, but the executable code paths are plain Python.
+- The retrieval scripts currently assume CUDA training.
+- Windows local runs should avoid server-style DataLoader settings such as very large `num_workers`.
+- The warning `triton not found; flop counting will not work for triton kernels` is usually harmless.
+- `train.py` resumes from `ckpt_path='last'` by default, so change the experiment name/info or remove the old checkpoint if you want a fresh run.

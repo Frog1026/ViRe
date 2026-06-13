@@ -81,9 +81,9 @@ def load_eeg_data(config, exp_setting='intra-subject'):
         train_dataset = EEGDataset(config, mode='train')
         print('init train_dataset success')
         test_loader = DataLoader(test_dataset, batch_size=config['data']['test_batch_size'], shuffle=False,
-                                 drop_last=False, num_workers=25, pin_memory=True)
+                                 drop_last=False, num_workers=4, pin_memory=True, persistent_workers=True)
         train_loader = DataLoader(train_dataset, batch_size=config['data']['train_batch_size'], shuffle=True,
-                                  drop_last=False, num_workers=63, pin_memory=True)
+                                  drop_last=False, num_workers=4, pin_memory=True, persistent_workers=True)
         return train_loader, test_loader, test_loader
 
     elif exp_setting == 'inter-subject':
@@ -111,7 +111,7 @@ def load_eeg_data(config, exp_setting='intra-subject'):
 class EEGDataset(Dataset):
     def __init__(self, config, mode):
         self.config = config
-        self.data_dir = '../../data/EEG_ViRe_1120'
+        self.data_dir = './data/EEG_ViRe_1202_cov_norm'
         self.subjects = config['data']['subjects']
         print(f'subjects:{self.subjects}')
         self.mode = mode
@@ -144,9 +144,10 @@ class EEGDataset(Dataset):
         self.trial_subject = self.loaded_data[0]['eeg'].shape[0]
         self.trial_all_subjects = self.trial_subject * len(self.subjects)
 
-        data_dir = os.path.join(self.data_dir, 'Image_feature',
+        data_dir = os.path.join(self.data_dir, '../Image_feature',
                                 f"{config['data']['blur_type']['target'].rsplit('.', 1)[-1]}")
         os.makedirs(data_dir, exist_ok=True)
+        print(data_dir)
 
         features_filename = os.path.join(data_dir, f"{self.name}_{mode}.pt")
         print(features_filename)
@@ -195,7 +196,7 @@ class EEGDataset(Dataset):
             if self.model_type == 'vae':
                 from diffusers.models.autoencoders import AutoencoderKL
                 from diffusers.image_processor import VaeImageProcessor
-                self.vlmodel = AutoencoderKL.from_pretrained('../../vision_backbone/vae', torch_dtype=torch.bfloat16).to(device).eval()
+                self.vlmodel = AutoencoderKL.from_pretrained('./vision_backbone/vae', torch_dtype=torch.bfloat16).to(device).eval()
                 vae_scale_factor = 2 ** (len(self.vlmodel.config.block_out_channels) - 1)
                 self.image_processor = VaeImageProcessor(
                     vae_scale_factor=vae_scale_factor, vae_latent_channels=self.vlmodel.config.latent_channels
@@ -204,7 +205,7 @@ class EEGDataset(Dataset):
             else:
                 self.vlmodel, _, _ = open_clip.create_model_and_transforms(
                     model_name=self.model_type,
-                    pretrained=f'../../vision_backbone/{self.model_type}/open_clip_model.safetensors',
+                    pretrained=f'./vision_backbone/{self.model_type}/open_clip_model.safetensors',
                     device=device,
                     require_pretrained=True
                 )
@@ -235,7 +236,7 @@ class EEGDataset(Dataset):
             torch.cuda.empty_cache()
             gc.collect()
 
-    def load_data(self, data_path, load_visual=True):
+    def load_data(self, data_path, load_visual=True, cross_sub=False, cross_dataset=False):
         # 加载原始数据
         loaded_data = torch.load(data_path, weights_only=False)
         loaded_data['eeg'] = torch.from_numpy(loaded_data['eeg'])
@@ -248,24 +249,39 @@ class EEGDataset(Dataset):
                          'PO7', 'PO3', 'POz', 'PO4', 'PO8', 'O1', 'Oz', 'O2']
         self.selected_idx_v = [self.channels.index(ch) for ch in selected_ch_v]
 
-        # 如果需要加载 visual 数据
         eeg_v = None
         if load_visual:
-            # 拆分路径和文件名
             dir_name, file_name = os.path.split(data_path)
-            print(dir_name)
+            if cross_sub:
+                base = os.path.basename(dir_name)  # sub-01
+                if base == "sub-01":
+                    new_base = "sub-02"
+                elif base == "sub-02":
+                    new_base = "sub-01"
+                else:
+                    raise ValueError("subject id not recognized")
+                dir_name = os.path.join(os.path.dirname(dir_name), new_base)
+
+            elif cross_dataset:
+                new_base = "sub-05"
+                dir_name = os.path.join(os.path.dirname(dir_name), new_base)
+
             base, ext = os.path.splitext(file_name)
 
-            # 拼接 visual 文件名
-            visual_file = f"{base}_visual{ext}"
+            # visual_file = f"{base}-visual{ext}"
+            visual_file = f"{base}-visual{ext}"
             visual_path = os.path.join(dir_name, visual_file)
 
-            print(visual_path)
-
-            # 加载 visual 数据
             loaded_data_visual = torch.load(visual_path, weights_only=False)
             loaded_data_visual['eeg'] = torch.from_numpy(loaded_data_visual['eeg'])
             eeg_v = loaded_data_visual['eeg'][:, :, self.selected_idx_v]
+
+            if cross_dataset and base == 'train':
+                eeg_v = eeg_v.reshape(1654, 10, 4, 17, 250)
+                eeg_v = eeg_v[:, [0, 1, 2, 3, -1], :, :, :]
+                eeg_v = eeg_v.reshape(8270, 4, 17, 250)
+            eeg_v = eeg_v[:, :, :,-250:]
+            print(eeg_v.shape)
 
         # 整理输出
         if self.avg:
@@ -314,7 +330,7 @@ class EEGDataset(Dataset):
             if self.model_type == 'vae':
                 ele = [self.image_processor.preprocess(
                     blur_transform(
-                        Image.open(os.path.join('../../data/images_set', img)).convert("RGB").resize((224, 224))).resize(
+                        Image.open(os.path.join('./data/images_set', img)).convert("RGB").resize((224, 224))).resize(
                         (32, 32)))
                     for
                     img in batch_images
@@ -325,7 +341,7 @@ class EEGDataset(Dataset):
                 batch_image_features = latent_dist.sample().flatten(1, -1)
             else:
                 ele = [self.process_transform(
-                    blur_transform(Image.open(os.path.join('../../data/images_set', img)).convert("RGB").resize((224, 224)))) for
+                    blur_transform(Image.open(os.path.join('./data/images_set', img)).convert("RGB").resize((224, 224)))) for
                     img in batch_images]
                 image_inputs = torch.stack(ele).to(device)
                 batch_image_features = self.vlmodel.encode_image(image_inputs)
@@ -353,6 +369,7 @@ class EEGDataset(Dataset):
         trial_index = index % self.trial_subject
 
         eeg = self.loaded_data[subject]['eeg'][trial_index].float()
+        eeg_v = self.loaded_data[subject]['eeg_v'][trial_index].float()
         if self.avg:
             eeg_mean = eeg
         else:
@@ -361,8 +378,8 @@ class EEGDataset(Dataset):
         label = self.loaded_data[subject]['label'][trial_index]
         img_path = self.loaded_data[subject]['img'][trial_index]
 
-        img = Image.open(os.path.join(self.data_dir, '../../data/images_set', img_path))
-        img = self.resize_for_vae(img).bfloat16()
+        # img = Image.open(os.path.join('./data/images_set', img_path))
+        # img = self.resize_for_vae(img).bfloat16()
 
         match_label = self.match_label[index]
 
@@ -404,10 +421,10 @@ class EEGDataset(Dataset):
         sample = {
             'idx': index,
             'eeg': eeg[:, :, self.timesteps[0]:self.timesteps[1]],
-            'eeg_v': eeg[:, self.selected_idx_v, 25:250],
+            'eeg_v': eeg_v[:, :, :],
             'label': label,
             'img_path': img_path,
-            'img': img,
+            #'img': None,
             'img_features': img_features,
             'text': text,
             # 'text_features': text_features,

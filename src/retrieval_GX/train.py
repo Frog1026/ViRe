@@ -5,7 +5,6 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 root_dir = os.path.abspath(os.path.join(current_dir, '../..'))
 sys.path.insert(0, root_dir)
 
-import torchvision
 from omegaconf import OmegaConf
 from pytorch_lightning import seed_everything, Trainer
 from pytorch_lightning.callbacks import ModelCheckpoint
@@ -22,14 +21,13 @@ from collections import Counter
 from scipy.stats import norm
 from pytorch_lightning.callbacks.early_stopping import EarlyStopping
 import torch.nn.functional as F
-##import user lib
+
 from data_eeg import load_eeg_data
-from utils import update_config, instantiate_from_config, get_device, ClipLoss, mixco_data
-import time
+from utils import update_config, instantiate_from_config, get_device, ClipLoss, mixco_data, marginal_cosine_similarity_loss
+import matplotlib.pyplot as plt
+
+os.environ['KMP_DUPLICATE_LIB_OK'] = 'TRUE'
 device = get_device('auto')
-from VAE import VAEProcessor
-from evaluation_methods import *
-from pytorch_ssim import SSIM
 
 def load_model(config, train_loader, test_loader):
     model = {}
@@ -50,15 +48,19 @@ class PLModel(pl.LightningModule):
         for key, value in model.items():
             setattr(self, f"{key}", value)
         self.criterion = ClipLoss()
-        self.ssim_loss = SSIM()
 
         self.all_predicted_classes = []
         self.all_true_labels = []
 
         self.z_dim = self.config['models']['brain']['params']['z_dim']
 
-        self.sim = np.ones(len(train_loader.dataset))
-        self.match_label = np.ones(len(train_loader.dataset), dtype=int)
+        if self.config['data']['single_uncertainty_aware']:
+            self.sim = np.ones((len(train_loader.dataset), 80))
+            self.match_label = np.ones((len(train_loader.dataset), 80), dtype=int)
+        else:
+            self.sim = np.ones(len(train_loader.dataset))
+            self.match_label = np.ones(len(train_loader.dataset), dtype=int)
+
         self.alpha = 0.05
         self.gamma = 0.3
 
@@ -66,33 +68,49 @@ class PLModel(pl.LightningModule):
         self.match_similarities = []
 
         # self.load_state_dict(torch.load())
-        self.vae = VAEProcessor()
-        self.vae_mse = 0
-        self.pix_corr = 0
-        self.ssim = 0
-        self.img_ref = None
-        self.alex2 = 0
-        self.alex5 = 0
-        self.inceptionv3 = 0
-        self.clip = 0
-        self.effnet = 0
-        self.swav = 0
 
     def forward(self, batch, sample_posterior=False):
-
         idx = batch['idx'].cpu().detach().numpy()
         eeg = batch['eeg']
-        img = batch['img'].float()
+        eeg_v = batch['eeg_v']
+        # img = batch['img']
 
-        img_z = batch['img_features']
+        # img_z = batch['img_features']
+        if self.config['data']['single_uncertainty_aware']:
+            img_z = batch['img_features'][:, :eeg.shape[1], :]
+        else:
+            img_z = batch['img_features']
 
-        eeg_z = self.brain(eeg)
+        eeg_z_r, eeg_z_v, eeg_z_r_mix, eeg_z_v_mix = self.brain(eeg, eeg_v, img_z)
 
         logit_scale = self.brain.logit_scale
         logit_scale = F.softplus(logit_scale)
+        img_z = img_z / img_z.norm(dim=-1, keepdim=True)
 
-        _, logits_per_image = self.criterion(eeg_z, img_z, logit_scale)
-        total_loss = F.mse_loss(eeg_z, img_z)
+        loss_0 = 0
+        loss_1 = 0
+        loss_2 = 0
+        loss_3 = 0
+
+        if self.config['data']['single_uncertainty_aware']:
+            loss, logits_per_image = self.criterion(eeg_z_r.mean(dim=1), img_z.mean(dim=1), logit_scale)
+
+        else:
+            # print(eeg_z_v.shape, eeg_z.shape, img_z.shape)
+            # _, logits_per_image = self.criterion(eeg_z.mean(dim=1), img_z, logit_scale)
+
+            # if self.current_epoch < 50:
+            #     loss, _ = self.criterion(eeg_z_v, img_z, logit_scale)
+            #     loss_0 = marginal_cosine_similarity_loss(eeg_z_v, img_z)
+
+            # else:
+            loss_0, _ = self.criterion(eeg_z_r.mean(dim=1), img_z, logit_scale)
+            loss_1, _ = self.criterion(eeg_z_v.mean(dim=1), img_z, logit_scale)
+            loss_2, logits_per_image = self.criterion(eeg_z_r_mix.mean(dim=1), img_z, logit_scale)
+            loss_3, _ = self.criterion(eeg_z_v_mix.mean(dim=1), img_z, logit_scale)
+
+        loss = loss_0 + loss_1 + loss_2
+        loss /= 3
 
         if self.config['data']['uncertainty_aware']:
             diagonal_elements = torch.diagonal(logits_per_image).cpu().detach().numpy()
@@ -114,33 +132,22 @@ class PLModel(pl.LightningModule):
             self.sim[idx] = batch_sim
             self.match_label[idx] = match_label
 
-            loss = total_loss
-        else:
-            loss = total_loss
-
-        # img_z = img_z / img_z.norm(dim=-1, keepdim=True)
-
-        return eeg_z, img_z, img, loss
+            # return eeg_z_v.mean(dim=1), img_z, loss
+            # return eeg_z_r.mean(dim=1), img_z, loss
+            # return eeg_z_r_mix.mean(dim=1), img_z, loss
+            return eeg_z_r_mix.mean(dim=1), img_z, loss
 
     def training_step(self, batch, batch_idx):
         batch_size = batch['idx'].shape[0]
-        eeg_z, img_z, _, z_loss = self(batch, sample_posterior=True)
-
-        img_recon = self.vae.decode_from_latent(eeg_z.reshape(eeg_z.shape[0], 16, 4, 4), post_process=False)
-        with torch.no_grad():
-            img_ref_traing = self.vae.decode_from_latent(img_z.reshape(eeg_z.shape[0], 16, 4, 4), post_process=False)
-        self.vae_mse = F.mse_loss(img_recon, img_ref_traing)
-        # loss_ssim = 1 - self.ssim_loss(img_recon, img_ref_traing)
-        loss = self.vae_mse
+        eeg_z, img_z, loss = self(batch, sample_posterior=True)
 
         self.log('train_loss', loss, on_step=True, on_epoch=True, prog_bar=True, logger=True, sync_dist=True,
                  batch_size=batch_size)
 
         eeg_z = eeg_z / eeg_z.norm(dim=-1, keepdim=True)
-        img_z = img_z / img_z.norm(dim=-1, keepdim=True)
 
         similarity = (eeg_z @ img_z.T)
-        top_kvalues, top_k_indices = similarity.topk(min(5, img_z.shape[0]), dim=-1)
+        top_kvalues, top_k_indices = similarity.topk(5, dim=-1)
         self.all_predicted_classes.append(top_k_indices.cpu().numpy())
         label = torch.arange(0, batch_size).to(self.device)
         self.all_true_labels.extend(label.cpu().numpy())
@@ -162,7 +169,9 @@ class PLModel(pl.LightningModule):
             self.all_predicted_classes = []
             self.all_true_labels = []
 
-            counter = Counter(self.match_label)
+            # counter = Counter(self.match_label)
+            counter = Counter(self.match_label.flatten().tolist())
+
             count_dict = dict(counter)
             key_mapping = {0: 'low', 1: 'medium', 2: 'high'}
             count_dict_mapped = {key_mapping[k]: v for k, v in count_dict.items()}
@@ -173,37 +182,13 @@ class PLModel(pl.LightningModule):
     def validation_step(self, batch, batch_idx):
         batch_size = batch['idx'].shape[0]
 
-        eeg_z, img_z, img, loss = self(batch)
-
-        with torch.no_grad():
-            img_recon = self.vae.decode_from_latent(eeg_z.reshape(eeg_z.shape[0], 16, 4, 4), post_process=True).float()
-            if self.img_ref is None:
-                self.img_ref = self.vae.decode_from_latent(img_z.reshape(eeg_z.shape[0], 16, 4, 4), post_process=True)
-            self.vae_mse = F.mse_loss(F.interpolate(img_recon, size=img.size()[-2:], mode='bilinear'), img)
-            loss = self.vae_mse
-            self.pix_corr = calculate_pixcorr(img_recon, img)
-            self.ssim = calculate_ssim(img_recon, img)
-            self.alex2, self.alex5 = compute_alexnet_metrics(img_recon, img)
-            self.inceptionv3 = compute_inceptionv3_metric(img_recon, img)
-            self.clip = compute_clip_metric(img_recon, img)
-            # self.effnet = compute_effnet_metric(img_recon, img)
-            # self.swav = compute_swav_metric(img_recon, img)
-
-            grid = create_interleaved_comparison_grid(img, img_recon)
-            self.logger.experiment.add_image(
-                'val_images',
-                grid,
-                global_step=self.global_step
-            )
-
+        eeg_z, img_z, loss = self(batch)
         self.log('val_loss', loss, on_step=False, on_epoch=True, prog_bar=True, logger=True, sync_dist=True,
                  batch_size=batch_size)
-
         eeg_z = eeg_z / eeg_z.norm(dim=-1, keepdim=True)
-        img_z = img_z / img_z.norm(dim=-1, keepdim=True)
 
         similarity = (eeg_z @ img_z.T)
-        top_kvalues, top_k_indices = similarity.topk(min(5, img_z.shape[0]), dim=-1)
+        top_kvalues, top_k_indices = similarity.topk(5, dim=-1)
         self.all_predicted_classes.append(top_k_indices.cpu().numpy())
         label = torch.arange(0, batch_size).to(self.device)
         self.all_true_labels.extend(label.cpu().numpy())
@@ -222,60 +207,18 @@ class PLModel(pl.LightningModule):
                  sync_dist=True)
         self.log('val_top5_acc', top_k_accuracy, on_step=False, on_epoch=True, prog_bar=True, logger=True,
                  sync_dist=True)
-        self.log('vae_mse', self.vae_mse, on_step=False, on_epoch=True, prog_bar=True, logger=True,
-                 sync_dist=True)
-        self.log('pix_corr', self.pix_corr, on_step=False, on_epoch=True, prog_bar=True, logger=True,
-                 sync_dist=True)
-        self.log('ssim', self.ssim, on_step=False, on_epoch=True, prog_bar=True, logger=True,
-                 sync_dist=True)
-        self.log('alex(2)', self.alex2, on_step=False, on_epoch=True, prog_bar=True, logger=True,
-                 sync_dist=True)
-        self.log('alex(5)', self.alex5, on_step=False, on_epoch=True, prog_bar=True, logger=True,
-                 sync_dist=True)
-        self.log('inception(v3)', self.inceptionv3, on_step=False, on_epoch=True, prog_bar=True, logger=True,
-                 sync_dist=True)
-        self.log('clip', self.clip, on_step=False, on_epoch=True, prog_bar=True, logger=True,
-                 sync_dist=True)
-        self.log('effnet', self.effnet, on_step=False, on_epoch=True, prog_bar=True, logger=True,
-                 sync_dist=True)
-        self.log('swav', self.swav, on_step=False, on_epoch=True, prog_bar=True, logger=True,
-                 sync_dist=True)
         self.all_predicted_classes = []
         self.all_true_labels = []
 
     def test_step(self, batch, batch_idx):
+
         batch_size = batch['idx'].shape[0]
-        eeg_z, img_z, img, loss = self(batch)
-
-        with torch.no_grad():
-            img_recon = self.vae.decode_from_latent(eeg_z.reshape(eeg_z.shape[0], 16, 4, 4), post_process=True)
-            img_recon = F.interpolate(img_recon, size=img.size()[-2:], mode='bilinear').float()
-            self.vae_mse = F.mse_loss(img_recon, img)
-            loss = self.vae_mse
-            self.pix_corr = calculate_pixcorr(img_recon, img)
-            self.ssim = calculate_ssim(img_recon, img)
-            self.alex2, self.alex5 = compute_alexnet_metrics(img_recon, img)
-            self.inceptionv3 = compute_inceptionv3_metric(img_recon, img)
-            self.clip = compute_clip_metric(img_recon, img)
-            # self.effnet = compute_effnet_metric(img_recon, img)
-            # self.swav = compute_swav_metric(img_recon, img)
-
-            grid = create_interleaved_comparison_grid(img, img_recon)
-            self.logger.experiment.add_image(
-                'test_images',
-                grid,
-            )
-            os.makedirs(f'./{self.logger.log_dir}/img', exist_ok=True)
-            for index, img in enumerate(img_recon):
-                torchvision.utils.save_image(img, f'./{self.logger.log_dir}/img/{index}.png')
-
+        eeg_z, img_z, loss = self(batch)
         self.log('test_loss', loss, on_step=False, on_epoch=True, prog_bar=True, logger=True, sync_dist=True,
                  batch_size=batch_size)
-
         eeg_z = eeg_z / eeg_z.norm(dim=-1, keepdim=True)
-        img_z = img_z / img_z.norm(dim=-1, keepdim=True)
         similarity = (eeg_z @ img_z.T)
-        top_kvalues, top_k_indices = similarity.topk(min(5, img_z.shape[0]), dim=-1)
+        top_kvalues, top_k_indices = similarity.topk(5, dim=-1)
         self.all_predicted_classes.append(top_k_indices.cpu().numpy())
         # label =  batch['label']
         label = torch.arange(0, batch_size).to(self.device)
@@ -311,28 +254,29 @@ class PLModel(pl.LightningModule):
         self.log('test_top5_acc', top_k_accuracy, sync_dist=True)
         self.log('mAP', self.mAP, sync_dist=True)
         self.log('similarity', self.match_similarities, sync_dist=True)
-        self.log('vae_mse', self.vae_mse, sync_dist=True)
-        self.log('pix_corr', self.pix_corr, sync_dist=True)
-        self.log('ssim', self.ssim, sync_dist=True)
-        self.log('alex(2)', self.alex2, sync_dist=True)
-        self.log('alex(5)', self.alex5, sync_dist=True)
-        self.log('inception(v3)', self.inceptionv3, sync_dist=True)
-        self.log('clip', self.clip, sync_dist=True)
-        self.log('effnet', self.effnet, sync_dist=True)
-        self.log('swav', self.swav, sync_dist=True)
 
         self.all_predicted_classes = []
         self.all_true_labels = []
 
         avg_test_loss = self.trainer.callback_metrics['test_loss']
         return {'test_loss': avg_test_loss.item(), 'test_top1_acc': top_1_accuracy.item(),
-                'test_top5_acc': top_k_accuracy.item(), 'mAP': self.mAP, 'similarity': self.match_similarities,
-                'vae_mse': self.vae_mse}
+                'test_top5_acc': top_k_accuracy.item(), 'mAP': self.mAP, 'similarity': self.match_similarities}
 
     def configure_optimizers(self):
         optimizer = globals()[self.config['train']['optimizer']](self.parameters(), lr=self.config['train']['lr'],
                                                                  weight_decay=1e-4)
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=self.config['train']['epoch'])
+
+        scheduler_name = self.config['train'].get('scheduler', 'none')
+        if scheduler_name == 'none':
+            return [optimizer]
+        if scheduler_name == 'cosine':
+            scheduler = lr_scheduler.CosineAnnealingLR(
+                optimizer,
+                T_max=self.config['train']['epoch'],
+                eta_min=self.config['train'].get('min_lr', 0)
+            )
+        else:
+            raise ValueError(f"Unknown scheduler: {scheduler_name}")
 
         return {
             "optimizer": optimizer,
@@ -347,10 +291,15 @@ class PLModel(pl.LightningModule):
 def main(config, yaml):
     seed_everything(config['seed'])
     os.makedirs(config['save_dir'], exist_ok=True)
-
+    torch.set_float32_matmul_precision('high')
+    
+    # 确保数据路径正确
     train_loader, val_loader, test_loader = load_eeg_data(config)
-
-    logger = TensorBoardLogger(config['save_dir'], name=config['name']+config['info'],
+    train_loader.num_workers = 0
+    val_loader.num_workers = 0
+    test_loader.num_workers = 0
+    logger = TensorBoardLogger(config['save_dir'], 
+                               name=config['name']+config['info'],
                                version=f"{'_'.join(config['data']['subjects'])}/seed{config['seed']}")
 
     os.makedirs(logger.log_dir, exist_ok=True)
@@ -380,12 +329,24 @@ def main(config, yaml):
         )
 
     trainer = Trainer(log_every_n_steps=10, #strategy=DDPStrategy(find_unused_parameters=False),
-                      callbacks=[checkpoint_callback], max_epochs=config['train']['epoch'],
-                      devices=[device], accelerator='cuda', logger=logger)
+                      callbacks=[checkpoint_callback],
+                      max_epochs=config['train']['epoch'],
+                      devices=1, 
+                      accelerator='cuda', 
+                      num_sanity_val_steps=0,
+                      enable_checkpointing=True,
+                      enable_progress_bar=True,
+                      enable_model_summary=True,
+                      # auto_scale_batch_size=False,
+                      # auto_lr_find=False,
+                      logger=logger)
     print(trainer.logger.log_dir)
 
     ckpt_path = 'last'  # None
-    trainer.fit(pl_model, train_dataloaders=train_loader, val_dataloaders=val_loader, ckpt_path=ckpt_path)
+    trainer.fit(pl_model, 
+                train_dataloaders=train_loader, 
+                val_dataloaders=val_loader, 
+                ckpt_path=ckpt_path)
 
     if config['exp_setting'] == 'inter-subject':
         test_results = trainer.test(ckpt_path='best', dataloaders=test_loader)
@@ -396,96 +357,63 @@ def main(config, yaml):
         json.dump(test_results, f, indent=4)
 
 
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from itertools import product
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--config', default='./configs/baseline_ubp_GX.yaml')
+    parser.add_argument('--eeg-backbone')
+    parser.add_argument('--vision-backbone')
+    parser.add_argument('--z-dim', type=int)
+    parser.add_argument('--subject', help='Subject id, e.g. sub-01')
+    parser.add_argument('--sub', type=int, help='Zero-based subject index, e.g. 0 -> sub-01')
+    parser.add_argument('--seed', type=int)
+    parser.add_argument('--start-time', type=int)
+    parser.add_argument('--end-time', type=int)
+    parser.add_argument('--nhead', nargs=4, type=int, metavar=('N0', 'N1', 'N2', 'N3'))
+    parser.add_argument('--info')
+    parser.add_argument('--save-dir')
+    return parser.parse_args()
+
+
+def apply_arg_overrides(config, args):
+    if args.eeg_backbone is not None:
+        config['eeg_backbone'] = args.eeg_backbone
+    if args.vision_backbone is not None:
+        config['vision_backbone'] = args.vision_backbone
+    if args.z_dim is not None:
+        config['models']['brain']['params']['z_dim'] = args.z_dim
+    if args.subject is not None:
+        config['data']['subjects'] = [args.subject]
+    if args.sub is not None:
+        config['data']['subjects'] = [f'sub-{(args.sub + 1):02d}']
+    if args.seed is not None:
+        config['seed'] = args.seed
+    if args.save_dir is not None:
+        config['save_dir'] = args.save_dir
+    if args.nhead is not None:
+        config['models']['brain']['params']['nhead'] = list(args.nhead)
+
+    start_time = args.start_time if args.start_time is not None else config['timesteps'][0]
+    end_time = args.end_time if args.end_time is not None else config['timesteps'][1]
+    config['timesteps'] = [start_time, end_time]
+
+    nhead = config['models']['brain']['params']['nhead']
+    if args.info is not None:
+        config['info'] = args.info
+    elif any(value is not None for value in (args.nhead, args.start_time, args.end_time)):
+        config['info'] = f"-ubp-nhead[{nhead[0]}, {nhead[1]}, {nhead[2]}, {nhead[3]}]"
+    return config
 
 
 def run_experiment(args):
-    eeg_backbone, vision_backbone, seed, sub, start_time, end_time = args
-    yaml = "../../configs/baseline_ubp_vae.yaml"
+    yaml = args.config
     config = OmegaConf.load(yaml)
-    config['eeg_backbone'] = eeg_backbone
-    config['vision_backbone'] = vision_backbone[0]
-    config['models']['brain']['params']['z_dim'] = vision_backbone[1]
-    config['data']['subjects'] = [f'sub-{(sub + 1):02d}']
-    config['seed'] = seed
-    config['timesteps'] = [start_time, end_time]
-    config['info'] = f'-ubp-[{start_time},{end_time}]-postmean_1120'
+    config = apply_arg_overrides(config, args)
+    torch.set_float32_matmul_precision('high')
     result = main(config, yaml)
-    return (eeg_backbone, vision_backbone, seed, sub, "SUCCESS", result)
-
-
-def run_experiment_with_retry(params, max_retries=30):
-    """带重试的实验运行函数"""
-    for attempt in range(max_retries):
-        try:
-            result = run_experiment(params)
-            status = result[4]
-            if status == "SUCCESS":
-                return result
-            else:
-                print(result[-1])
-                print(f"⚠️ 任务失败，{300}秒后重试 (尝试 {attempt + 1}/{max_retries})")
-        except Exception as e:
-            print(f"⚠️ 进程异常，{300}秒后重试 (尝试 {attempt + 1}/{max_retries}): {e}")
-
-        if attempt < max_retries - 1:  # 不是最后一次尝试
-            time.sleep(300)  # 等待5分钟
-
-    # 所有重试都失败
-    return ("", "", "", "", "FAILED", "All retries failed")
+    torch.cuda.empty_cache()
+    return ("SUCCESS", result)
 
 
 if __name__ == "__main__":
-    smoke_test = False
-    eeg_backbones = ['Ours']
-    vision_backbones = [('vae', 256)]
-    seeds = range(1)
-    subs = [0]
-    start_time = [0]
-    end_time = [250]
-
-    param_combinations = list(product(eeg_backbones, vision_backbones, seeds, subs, start_time, end_time))
-
-    print(f"总共 {len(param_combinations)} 个实验")
-
-    if smoke_test:
-        for params in param_combinations:
-            run_experiment(params)
-    else:
-        with ProcessPoolExecutor(max_workers=1) as executor:
-            future_to_params = {
-                executor.submit(run_experiment_with_retry, params): params
-                for params in param_combinations
-            }
-
-            completed = 0
-            errors = 0
-
-            for future in as_completed(future_to_params):
-                params = future_to_params[future]
-                eeg_backbone, vision_backbone, seed, sub, start_t, end_t = params
-
-                try:
-                    result = future.result()
-                    status = result[4]
-
-                    if status == "SUCCESS":
-                        print(
-                            f"✅ 完成: EEG={eeg_backbone}, Vision={vision_backbone[0]}, Seed={seed}, Sub={sub + 1:02d}, Time=[{start_t}-{end_t}]")
-                        completed += 1
-                    else:
-                        print(
-                            f"❌ 最终失败: EEG={eeg_backbone}, Vision={vision_backbone[0]}, Seed={seed}, Sub={sub + 1:02d}, Time=[{start_t}-{end_t}]")
-                        print(f"   错误信息: {result[5]}")
-                        errors += 1
-
-                except Exception as e:
-                    print(f"❌ 未知错误: {e}")
-                    errors += 1
-
-                # 进度显示
-                if (completed + errors) % 10 == 0:
-                    print(f"进度: {completed + errors}/{len(param_combinations)}")
-
-        print(f"实验完成! 成功: {completed}, 失败: {errors}")
+    run_experiment(parse_args())
