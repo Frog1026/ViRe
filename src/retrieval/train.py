@@ -306,7 +306,7 @@ def main(config, yaml):
                                version=f"{'_'.join(config['data']['subjects'])}/seed{config['seed']}")
 
     os.makedirs(logger.log_dir, exist_ok=True)
-    shutil.copy(yaml, os.path.join(logger.log_dir, yaml.rsplit('/', 1)[-1]))
+    shutil.copy(yaml, os.path.join(logger.log_dir, os.path.basename(os.path.normpath(yaml))))
 
     print(
         f"train num: {len(train_loader.dataset)},val num: {len(val_loader.dataset)}, test num: {len(test_loader.dataset)}")
@@ -359,6 +359,9 @@ def parse_args():
     parser.add_argument('--seed', type=int)
     parser.add_argument('--start-time', type=int)
     parser.add_argument('--end-time', type=int)
+    parser.add_argument('--lr', type=float)
+    parser.add_argument('--scheduler', choices=['none', 'cosine'])
+    parser.add_argument('--min-lr', type=float)
     parser.add_argument('--info')
     return parser.parse_args()
 
@@ -376,6 +379,12 @@ def apply_arg_overrides(config, args):
         config['data']['subjects'] = [f'sub-{(args.sub + 1):02d}']
     if args.seed is not None:
         config['seed'] = args.seed
+    if args.lr is not None:
+        config['train']['lr'] = args.lr
+    if args.scheduler is not None:
+        config['train']['scheduler'] = args.scheduler
+    if args.min_lr is not None:
+        config['train']['min_lr'] = args.min_lr
 
     start_time = args.start_time if args.start_time is not None else config['timesteps'][0]
     end_time = args.end_time if args.end_time is not None else config['timesteps'][1]

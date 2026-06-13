@@ -81,9 +81,9 @@ def load_eeg_data(config, exp_setting='intra-subject'):
         train_dataset = EEGDataset(config, mode='train')
         print('init train_dataset success')
         test_loader = DataLoader(test_dataset, batch_size=config['data']['test_batch_size'], shuffle=False,
-                                 drop_last=False, num_workers=4, pin_memory=True, persistent_workers=True)
+                                 drop_last=False, num_workers=0, pin_memory=False, persistent_workers=False)
         train_loader = DataLoader(train_dataset, batch_size=config['data']['train_batch_size'], shuffle=True,
-                                  drop_last=False, num_workers=4, pin_memory=True, persistent_workers=True)
+                                  drop_last=False, num_workers=0, pin_memory=False, persistent_workers=False)
         return train_loader, test_loader, test_loader
 
     elif exp_setting == 'inter-subject':
