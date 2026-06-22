@@ -8,7 +8,7 @@ eeg_backbone: 'Ours_bn_remake'
 vision_backbone: 'ViT-bigG-14'
 info: ''
 name: "${exp_setting}_${eeg_backbone}_${vision_backbone}"
-seed: 0
+seed: 97
 
 
 models:

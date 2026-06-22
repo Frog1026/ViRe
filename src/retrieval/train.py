@@ -27,6 +27,8 @@ from utils import update_config, instantiate_from_config, get_device, ClipLoss, 
 import matplotlib.pyplot as plt
 
 device = get_device('auto')
+# original: device was int, now torch.device; extract index for Trainer
+device_id = device.index if hasattr(device, 'index') else device
 
 
 def load_model(config, train_loader, test_loader):
@@ -61,7 +63,8 @@ class PLModel(pl.LightningModule):
             self.sim = np.ones(len(train_loader.dataset))
             self.match_label = np.ones(len(train_loader.dataset), dtype=int)
 
-        self.alpha = config['alpha']
+        # self.alpha = config['alpha']  # original: crashes if alpha not in config
+        self.alpha = config.get('alpha', 0.05)  # fixed: default 0.05 when not specified
         self.gamma = 0.3
 
         self.mAP_total = 0
@@ -139,6 +142,8 @@ class PLModel(pl.LightningModule):
             self.match_label[idx] = match_label
 
             return eeg_z, img_z, loss
+
+        else:return eeg_z, img_z, loss
 
     def training_step(self, batch, batch_idx):
         batch_size = batch['idx'].shape[0]
@@ -331,9 +336,10 @@ def main(config, yaml):
             mode='min'
         )
 
-    trainer = Trainer(log_every_n_steps=10, #strategy=DDPStrategy(find_unused_parameters=False),
+    # original: Trainer(log_every_n_steps=10, #strategy=DDPStrategy(find_unused_parameters=False), ...)
+    trainer = Trainer(log_every_n_steps=10, enable_progress_bar=True,  # added: show progress bar
                       callbacks=[early_stop_callback, checkpoint_callback], max_epochs=config['train']['epoch'],
-                      devices=[device], accelerator='cuda', logger=logger)
+                      devices=[device_id], accelerator='cuda', logger=logger)
     print(trainer.logger.log_dir)
 
     ckpt_path = 'last'  # None
@@ -393,7 +399,8 @@ def apply_arg_overrides(config, args):
     if args.info is not None:
         config['info'] = args.info
     elif any(value is not None for value in (args.start_time, args.end_time)):
-        config['info'] = f"-ubp{config['alpha']}-[{start_time},{end_time}]"
+        # config['info'] = f"-ubp{config['alpha']}-[{start_time},{end_time}]"  # original: crashes if alpha not in config
+        config['info'] = f"-ubp{config.get('alpha', 0.05)}-[{start_time},{end_time}]"  # fixed: default 0.05
     return config
 
 

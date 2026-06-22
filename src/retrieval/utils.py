@@ -72,7 +72,7 @@ def get_device(gpu_ids):
         selected_device = selected_gpus[0][0]
         # device = torch.device(f'cuda:{selected_device}')
     elif gpu_ids == "cpu":
-        device = torch.device('cpu')
+        selected_device = 'cpu'
     else:
         gpu_ids = list(map(int, gpu_ids.split(",")))
         selected_device = gpu_ids[0]

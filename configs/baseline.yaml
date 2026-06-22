@@ -1,11 +1,10 @@
 timesteps: [0,201]
 exp_setting: 'intra-subject'
-eeg_backbone: 'EEGProjectLayerv2'
+eeg_backbone: 'EEGProject'
 vision_backbone: 'ViT-bigG-14'
 info: ''
 name: "${exp_setting}_${eeg_backbone}_${vision_backbone}"
-seed: 0
-
+seed: 97
 
 models:
   brain:
@@ -16,13 +15,14 @@ models:
         timesteps: ${timesteps}
 
 data:
-  subjects: ['sub-10']
+  subjects: ['sub-01']
   selected_ch: ['P7', 'P5', 'P3', 'P1','Pz', 'P2', 'P4', 'P6', 'P8', 'PO7', 'PO3', 'POz', 'PO4', 'PO8','O1', 'Oz', 'O2']
   model_type: ${vision_backbone}
   train_batch_size: 1024
   val_batch_size: 200
   test_batch_size: 200
   uncertainty_aware: False
+  single_uncertainty_aware: False
   mixco: True
   blur_type:
     target: inpating_data.DirectT

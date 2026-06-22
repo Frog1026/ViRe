@@ -111,7 +111,7 @@ def load_eeg_data(config, exp_setting='intra-subject'):
 class EEGDataset(Dataset):
     def __init__(self, config, mode):
         self.config = config
-        self.data_dir = './data/EEG_ViRe_1202_cov_norm'
+        self.data_dir = './data/EEG_ViRe_1120'
         self.subjects = config['data']['subjects']
         print(f'subjects:{self.subjects}')
         self.mode = mode
@@ -329,9 +329,10 @@ class EEGDataset(Dataset):
 
         img = 'None'  # Image.open(os.path.join(self.data_dir,'../Image_set_Resize',img_path)).convert("RGB")
 
-        match_label = self.match_label[index]
+        # match_label = self.match_label[index]  # commented: only needed when uncertainty_aware
 
         if self.config['data']['single_uncertainty_aware']:
+            match_label = self.match_label[index]
             img_features = []
             for trial_n in range(self.per_trials):
                 if self.mode == 'train':
@@ -348,6 +349,7 @@ class EEGDataset(Dataset):
             img_features = torch.stack(img_features)
 
         elif self.config['data']['uncertainty_aware']:
+            match_label = self.match_label[index]
             if self.mode == 'train':
                 if match_label == 0:
                     tag = 'low'
@@ -368,7 +370,8 @@ class EEGDataset(Dataset):
 
         sample = {
             'idx': index,
-            'eeg': eeg[:, :, self.timesteps[0]:self.timesteps[1]],
+            # 'eeg': eeg[:, :, self.timesteps[0]:self.timesteps[1]],  # original: broken for 2D tensor
+            'eeg': eeg[..., self.timesteps[0]:self.timesteps[1]],  # fixed: use ... to slice last dim
             'label': label,
             'img_path': img_path,
             'img': img,
@@ -377,7 +380,8 @@ class EEGDataset(Dataset):
             # 'text_features': text_features,
             'session': session,
             'subject': subject,
-            'eeg_mean': eeg_mean[:, :, self.timesteps[0]:self.timesteps[1]],
+            # 'eeg_mean': eeg_mean[:, :, self.timesteps[0]:self.timesteps[1]],  # original: broken for 2D tensor
+            'eeg_mean': eeg_mean[..., self.timesteps[0]:self.timesteps[1]],  # fixed: use ... to slice last dim
         }
         return sample
 
