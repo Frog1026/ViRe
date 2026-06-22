@@ -8,7 +8,7 @@ eeg_backbone: 'Ours'
 vision_backbone: 'ViT-H-14'
 info: '-ubp0.05-[25,250]-lr3e-4'
 name: "${exp_setting}_${eeg_backbone}_${vision_backbone}"
-seed: 0
+seed: 97
 alpha: 0.05
 
 

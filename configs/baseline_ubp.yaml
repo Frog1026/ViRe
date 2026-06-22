@@ -1,15 +1,14 @@
-timesteps: [25,250]
+timesteps: [250,600]
 blur_kernel_size: 51
 system_g: 3
 c: 10
 
 exp_setting: 'intra-subject'
 eeg_backbone: 'Ours'
-vision_backbone: 'ViT-H-14'
-info: '-ubp0.05-[25,250]'
+vision_backbone: 'ViT-bigG-14'
+info: ''
 name: "${exp_setting}_${eeg_backbone}_${vision_backbone}"
-seed: 0
-alpha: 0.05
+seed: 97
 
 
 models:
@@ -17,7 +16,7 @@ models:
     target: "eeg_backbone.${eeg_backbone}"
     params:
         c_num: 17
-        z_dim: 1024
+        z_dim: 1280
         timesteps: ${timesteps}
 
 data:
@@ -48,7 +47,5 @@ train:
   epoch: 50
   optimizer: AdamW
   lr: 1e-4
-  scheduler: none
-  min_lr: 1e-6
 
 save_dir: 'exp'
